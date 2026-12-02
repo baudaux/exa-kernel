@@ -2358,40 +2358,45 @@ int main() {
 
       int i = find_client(msg->_u.fstat_msg.fd);
 
-      if (i < 0)
-	return 0;
+      if (i >= 0) {
 
-      int min = clients[i].minor;
+	int min = clients[i].minor;
 
-      stat_buf.st_dev = makedev(major, min);
-      stat_buf.st_ino = 0; //(ino_t)&devices[min];
-      stat_buf.st_mode = S_IFCHR;
+	stat_buf.st_dev = makedev(major, min);
+	stat_buf.st_ino = 0; //(ino_t)&devices[min];
+	stat_buf.st_mode = S_IFCHR;
 
-      if ((clients[i].flags & 0x03) != 0x01) {
+	if ((clients[i].flags & 0x03) != 0x01) {
 
-	stat_buf.st_mode |= S_IRUSR | S_IRGRP | S_IROTH;
-      }
+	  stat_buf.st_mode |= S_IRUSR | S_IRGRP | S_IROTH;
+	}
 
-      if ((clients[i].flags & 0x03) != 0x00) {
+	if ((clients[i].flags & 0x03) != 0x00) {
 
-	stat_buf.st_mode |= S_IWUSR | S_IWGRP | S_IWOTH;
-      }
+	  stat_buf.st_mode |= S_IWUSR | S_IWGRP | S_IWOTH;
+	}
       
-      stat_buf.st_size = 0;
+	stat_buf.st_size = 0;
 
-      stat_buf.st_nlink = 0;
+	stat_buf.st_nlink = 0;
       
-      stat_buf.st_uid = 1;
-      stat_buf.st_gid = 1;
+	stat_buf.st_uid = 1;
+	stat_buf.st_gid = 1;
 
-      //emscripten_log(EM_LOG_CONSOLE, "tty: FSTAT -> %d %lld", stat_buf.st_dev, stat_buf.st_ino);
+	//emscripten_log(EM_LOG_CONSOLE, "tty: FSTAT -> %d %lld", stat_buf.st_dev, stat_buf.st_ino);
 
-      msg->_u.fstat_msg.len = sizeof(struct stat);
-      memcpy(msg->_u.fstat_msg.buf, &stat_buf, sizeof(struct stat));
+	msg->_u.fstat_msg.len = sizeof(struct stat);
+	memcpy(msg->_u.fstat_msg.buf, &stat_buf, sizeof(struct stat));
+
+	msg->_errno = 0;
+      }
+      else {
+
+	msg->_errno = ENOENT;
+      }
 
       msg->msg_id |= 0x80;
-
-      msg->_errno = 0;
+      
       sendto(sock, buf, 1256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
 
     }
@@ -2428,16 +2433,20 @@ int main() {
 
       int i = find_client(msg->_u.fcntl_msg.fd);
 
-      if (i < 0)
-	return 0;
+      if (i >= 0) {
 
-      if (msg->_u.fcntl_msg.cmd == F_SETFL) {
+	if (msg->_u.fcntl_msg.cmd == F_SETFL) {
 
-	int flags;
+	  int flags;
 
-	memcpy(&flags, msg->_u.fcntl_msg.buf, sizeof(int));
+	  memcpy(&flags, msg->_u.fcntl_msg.buf, sizeof(int));
 
-	clients[i].flags = flags;
+	  clients[i].flags = flags;
+	}
+      }
+      else {
+	
+	msg->_errno = ENOENT;
       }
 
       msg->msg_id |= 0x80;

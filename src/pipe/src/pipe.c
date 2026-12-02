@@ -44,7 +44,7 @@
 #define PIPE_PATH "/var/pipe.peer"
 #define RESMGR_PATH "/var/resmgr.peer"
 
-#define NB_FD_MAX     32
+#define NB_FD_MAX     128
 #define PIPE_SIZE     65536
 
 #define NB_JOBS_MAX   64
@@ -63,12 +63,14 @@ struct pipe {
   int read_fd;
   int write_fd;
   int flags;
+  int minor;
   struct circular_buffer buf;
 };
 
 static struct pipe fds[NB_FD_MAX];
 
 static int major;
+static int last_minor = 0;
 
 static int last_fd = 0;
 
@@ -81,7 +83,7 @@ void init_fds() {
   }
 }
 
-int find_free_fd(int fd[2], int flags) {
+int find_free_fd(int fd[2], int flags, int minor) {
 
   for (int i=0; i < NB_FD_MAX; ++i) {
 
@@ -92,6 +94,7 @@ int find_free_fd(int fd[2], int flags) {
       fds[i].read_fd = fd[0] = last_fd;
       fds[i].write_fd = fd[1] = last_fd+1;
       fds[i].flags = flags;
+      fds[i].minor = minor;
 
       init_circular_buffer(&fds[i].buf, PIPE_SIZE);
       
@@ -188,7 +191,9 @@ int main() {
 
       emscripten_log(EM_LOG_CONSOLE, "pipe: PIPE");
 
-      if (find_free_fd(msg->_u.pipe_msg.remote_fd, msg->_u.pipe_msg.flags) >= 0) {
+      int minor = ++last_minor;
+
+      if (find_free_fd(msg->_u.pipe_msg.remote_fd, msg->_u.pipe_msg.flags, minor) >= 0) {
 
 	emscripten_log(EM_LOG_CONSOLE, "pipe: PIPE %d %d", msg->_u.pipe_msg.remote_fd[0], msg->_u.pipe_msg.remote_fd[1]);
 
@@ -201,9 +206,9 @@ int main() {
 
       msg->_u.pipe_msg.type = CHR_DEV;
       msg->_u.pipe_msg.major = major;
-      msg->_u.pipe_msg.minor = 0;
+      msg->_u.pipe_msg.minor = minor;
       strcpy(msg->_u.pipe_msg.peer, PIPE_PATH);
-
+      
       msg->msg_id |= 0x80;
       sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
     }
@@ -708,6 +713,56 @@ int main() {
 	
 	sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
       }
+    }
+    else if (msg->msg_id == FSTAT) {
+      
+      emscripten_log(EM_LOG_CONSOLE, "pipe: FSTAT from %d: %d", msg->pid, msg->_u.fstat_msg.fd);
+
+      int i = find_fd(msg->_u.fstat_msg.fd);
+
+      if (i >= 0) {
+
+	struct stat stat_buf;
+
+	int min = fds[i].minor;
+
+	stat_buf.st_dev = makedev(major, min);
+	stat_buf.st_ino = 0; //(ino_t)&devices[min];
+	stat_buf.st_mode = S_IFCHR;
+
+	if ((fds[i].flags & 0x03) != 0x01) {
+	  
+	  stat_buf.st_mode |= S_IRUSR | S_IRGRP | S_IROTH;
+	}
+
+	if ((fds[i].flags & 0x03) != 0x00) {
+	  
+	  stat_buf.st_mode |= S_IWUSR | S_IWGRP | S_IWOTH;
+	}
+	
+	stat_buf.st_size = 0;
+
+	stat_buf.st_nlink = 0;
+      
+	stat_buf.st_uid = 1;
+	stat_buf.st_gid = 1;
+
+	//emscripten_log(EM_LOG_CONSOLE, "pipe: FSTAT -> %d %lld", stat_buf.st_dev, stat_buf.st_ino);
+
+	msg->_u.fstat_msg.len = sizeof(struct stat);
+	memcpy(msg->_u.fstat_msg.buf, &stat_buf, sizeof(struct stat));
+	
+	msg->_errno = 0;
+      }
+      else {
+
+	msg->_errno = ENOENT;
+      }
+
+      msg->msg_id |= 0x80;
+
+      
+      sendto(sock, buf, 1256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
     }
   }
   

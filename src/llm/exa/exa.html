@@ -23,22 +23,33 @@
 
 	  console.log(p);
       }
+
+      let engine;
       
       async function main() {
 
 	  console.log("Starting LLM engine ...");
 
-	  const engine = await webllm.CreateWebWorkerMLCEngine(
+	  try {
 	      
-	      new Worker(new URL("./llm_worker.js", import.meta.url), {
-		  type: "module",
-	      }),
-	      
-	      selectedModel,
-	      
-	      { appConfig,
-		initProgressCallback }
-	  );
+	      engine = await webllm.CreateWebWorkerMLCEngine(
+		  
+		  new Worker(new URL("./llm_worker.js", import.meta.url), {
+		      type: "module",
+		  }),
+		  
+		  selectedModel,
+		  
+		  { appConfig,
+		    initProgressCallback }
+	      );
+	  }
+	  catch(e) {
+
+	      console.log(e);
+
+	      return;
+	  }
 
 	  console.log("LLM engine created");
 	  

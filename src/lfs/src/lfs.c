@@ -497,6 +497,8 @@ static ssize_t localfs_getdents(struct lfs_dev * dev, int fd, char * buf, ssize_
   struct lfs_info info;
 
   while (res > 0) {
+
+    lfs_soff_t prev_off = lfs_dir_tell(&(dev->lfs), fds[i].lfs_handle);
     
     res = lfs_dir_read(&(dev->lfs), fds[i].lfs_handle, &info);
 
@@ -506,6 +508,8 @@ static ssize_t localfs_getdents(struct lfs_dev * dev, int fd, char * buf, ssize_
 
       if ((len+sizeof(struct __dirent)+strlen(info.name)) < count) {  // there is space for this entry
 
+	dirent_ptr->d_ino = (ino_t)dirent_ptr->d_name;
+	
 	strcpy(dirent_ptr->d_name, info.name);
 	
 	if (info.type == LFS_TYPE_DIR){
@@ -516,17 +520,15 @@ static ssize_t localfs_getdents(struct lfs_dev * dev, int fd, char * buf, ssize_
 	}
 	
 	dirent_ptr->d_reclen = sizeof(struct __dirent) + strlen(dirent_ptr->d_name);
-	  
+	
 	len += dirent_ptr->d_reclen;
-
+	
 	dirent_ptr->d_off = len;	  
       }
       else {
 
 	// Unread
-
-	lfs_soff_t off = lfs_dir_tell(&(dev->lfs), fds[i].lfs_handle);
-	lfs_dir_seek(&(dev->lfs), fds[i].lfs_handle, off-1);
+	lfs_dir_seek(&(dev->lfs), fds[i].lfs_handle, prev_off);
 	
 	res = 0;
       }
@@ -660,7 +662,7 @@ static ssize_t remotefs_ctl_read(struct lfs_dev * dev, int fd, void * buf, size_
 
 static int create_master_key(char * view, char * password, char * key) {
 
-  emscripten_log(EM_LOG_CONSOLE, "remotefs: create_master_key %s %s", view, password);
+  emscripten_log(EM_LOG_CONSOLE, "lfs: create_master_key %s %s", view, password);
 
   char salt[crypto_pwhash_SALTBYTES];
 
@@ -684,7 +686,7 @@ static int create_master_key(char * view, char * password, char * key) {
   
   int res = crypto_pwhash(key, crypto_kdf_KEYBYTES, password, strlen(password), salt, crypto_pwhash_OPSLIMIT_MODERATE, crypto_pwhash_MEMLIMIT_MODERATE, crypto_pwhash_ALG_ARGON2ID13);
   
-  emscripten_log(EM_LOG_CONSOLE, "remotefs: crypto_pwhash -> res=%d", res);
+  emscripten_log(EM_LOG_CONSOLE, "lfs: crypto_pwhash -> res=%d", res);
   
   if (res < 0) {
     return res;
@@ -1021,7 +1023,7 @@ int main() {
     
     bytes_rec = recvfrom(sock, buf, 1256, 0, (struct sockaddr *) &remote_addr, &len);
 
-    emscripten_log(EM_LOG_CONSOLE, "*** remotefs: %d", msg->msg_id);
+    emscripten_log(EM_LOG_CONSOLE, "*** lfs: %d", msg->msg_id);
     
     if (msg->msg_id == (REGISTER_DRIVER|0x80)) {
 
@@ -1082,16 +1084,16 @@ int main() {
 
       if (msg->_errno) {
 
-	emscripten_log(EM_LOG_CONSOLE, "remotefs device not mounted: %d,%d,%d", msg->_u.mount_msg.dev_type, msg->_u.mount_msg.major, msg->_u.mount_msg.minor);
+	emscripten_log(EM_LOG_CONSOLE, "lfs device not mounted: %d,%d,%d", msg->_u.mount_msg.dev_type, msg->_u.mount_msg.major, msg->_u.mount_msg.minor);
 	
 	continue;
       }
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs device mounted successfully: %d,%d,%d", msg->_u.mount_msg.dev_type, msg->_u.mount_msg.major, msg->_u.mount_msg.minor);
+      emscripten_log(EM_LOG_CONSOLE, "lfs device mounted successfully: %d,%d,%d", msg->_u.mount_msg.dev_type, msg->_u.mount_msg.major, msg->_u.mount_msg.minor);
     }
     else if (msg->msg_id == OPEN) {
       
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: OPEN from %d: minor=%d pathname=%s dirfd=%d", msg->pid, msg->_u.open_msg.minor, msg->_u.open_msg.pathname, msg->_u.open_msg.fd);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: OPEN from %d: minor=%d pathname=%s dirfd=%d", msg->pid, msg->_u.open_msg.minor, msg->_u.open_msg.pathname, msg->_u.open_msg.fd);
 
       int remote_fd = -ENOENT;
 
@@ -1135,7 +1137,7 @@ int main() {
 	}
       }
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: OPEN -> remote_fd=%d", remote_fd);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: OPEN -> remote_fd=%d", remote_fd);
 
       if (remote_fd >= 0) {
 
@@ -1153,7 +1155,7 @@ int main() {
     }
     else if (msg->msg_id == READ) {
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: READ from %d: %d bytes", msg->pid, msg->_u.io_msg.len);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: READ from %d: %d bytes", msg->pid, msg->_u.io_msg.len);
 
       struct message * reply = (struct message *) malloc(12+sizeof(struct io_message)+msg->_u.io_msg.len);
 
@@ -1196,13 +1198,13 @@ int main() {
     }
     else if (msg->msg_id == WRITE) {
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: WRITE from %d: fd=%d -> %d bytes", msg->pid, msg->_u.io_msg.fd, msg->_u.io_msg.len);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: WRITE from %d: fd=%d -> %d bytes", msg->pid, msg->_u.io_msg.fd, msg->_u.io_msg.len);
 
       char * buf2 = msg->_u.io_msg.buf;
 
       if (msg->_u.io_msg.len > (bytes_rec - 20)) {
 	
-	emscripten_log(EM_LOG_CONSOLE, "remotefs: WRITE need to read %d remaining bytes (%d read)", msg->_u.io_msg.len - (bytes_rec - 20), bytes_rec - 20);
+	emscripten_log(EM_LOG_CONSOLE, "lfs: WRITE need to read %d remaining bytes (%d read)", msg->_u.io_msg.len - (bytes_rec - 20), bytes_rec - 20);
 
 	buf2 = (char *)malloc(msg->_u.io_msg.len);
 
@@ -1210,7 +1212,7 @@ int main() {
 
 	int bytes_rec2 = recvfrom(sock, buf2+bytes_rec - 20, msg->_u.io_msg.len - (bytes_rec - 20), 0, (struct sockaddr *) &remote_addr, &len);
 
-	emscripten_log(EM_LOG_CONSOLE, "remotefs: WRITE %d read", bytes_rec2);
+	emscripten_log(EM_LOG_CONSOLE, "lfs: WRITE %d read", bytes_rec2);
       }
       
       struct lfs_dev * dev = NULL;
@@ -1271,7 +1273,7 @@ int main() {
     }
     else if (msg->msg_id == CLOSE) {
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: CLOSE -> fd=%d", msg->_u.close_msg.fd);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: CLOSE fd=%d", msg->_u.close_msg.fd);
 
       struct lfs_dev * dev = NULL;
 
@@ -1287,13 +1289,15 @@ int main() {
 
 	msg->_errno = EBADF;
       }
+
+      emscripten_log(EM_LOG_CONSOLE, "lfs: CLOSE -> errno=%d", msg->_errno);
       
       msg->msg_id |= 0x80;
       sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
     }
     else if ( (msg->msg_id == STAT) || (msg->msg_id == LSTAT) )  {
       
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: STAT from %d: %s", msg->pid, msg->_u.stat_msg.pathname_or_buf);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: STAT from %d: %s", msg->pid, msg->_u.stat_msg.pathname_or_buf);
 
       struct stat stat_buf;
 
@@ -1320,7 +1324,7 @@ int main() {
     }
     else if (msg->msg_id == GETDENTS) {
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: GETDENTS from %d: fd=%d len=%d", msg->pid, msg->_u.getdents_msg.fd, msg->_u.getdents_msg.len);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: GETDENTS from %d: fd=%d len=%d", msg->pid, msg->_u.getdents_msg.fd, msg->_u.getdents_msg.len);
 
       struct lfs_dev * dev = NULL;
       
@@ -1338,7 +1342,7 @@ int main() {
 
 	count = dev->ops->getdents(dev, msg->_u.getdents_msg.fd, (char *)(msg->_u.getdents_msg.buf), count);
 
-	emscripten_log(EM_LOG_CONSOLE, "GETDENTS from %d: --> count=%d", msg->pid, count);
+	emscripten_log(EM_LOG_CONSOLE, "lfs: GETDENTS --> count=%d", count);
 
 	if (count >= 0) {
 	  
@@ -1363,7 +1367,7 @@ int main() {
     }
     else if (msg->msg_id == CHDIR) {
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: CHDIR from %d", msg->pid);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: CHDIR from %d", msg->pid);
 
       struct stat stat_buf;
 
@@ -1416,7 +1420,7 @@ int main() {
     }
     else if (msg->msg_id == FSTAT) {
       
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: FSTAT from %d: %d", msg->pid, msg->_u.fstat_msg.fd);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: FSTAT from %d: %d", msg->pid, msg->_u.fstat_msg.fd);
 
       struct stat stat_buf;
 
@@ -1455,7 +1459,7 @@ int main() {
     }
     else if (msg->msg_id == FSYNC) {
       
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: FSYNC from %d: %d", msg->pid, msg->_u.fsync_msg.fd);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: FSYNC from %d: %d", msg->pid, msg->_u.fsync_msg.fd);
       
       msg->_errno = 0;
       msg->msg_id |= 0x80;
@@ -1509,7 +1513,7 @@ int main() {
     }
     else if (msg->msg_id == FTRUNCATE) {
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: FTRUNCATE from %d: fd=%d length=%d", msg->pid, msg->_u.ftruncate_msg.fd, msg->_u.ftruncate_msg.length);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: FTRUNCATE from %d: fd=%d length=%d", msg->pid, msg->_u.ftruncate_msg.fd, msg->_u.ftruncate_msg.length);
 
       struct lfs_dev * dev = NULL;
 
@@ -1536,7 +1540,7 @@ int main() {
     }
     else if (msg->msg_id == MKDIRAT) {
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: MKDIRAT from %d: path=%s", msg->pid, msg->_u.mkdirat_msg.path);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: MKDIRAT from %d: path=%s", msg->pid, msg->_u.mkdirat_msg.path);
       
       struct lfs_dev * dev = NULL;
 
@@ -1557,7 +1561,7 @@ int main() {
     }
     else if (msg->msg_id == RMDIR) {
 
-      emscripten_log(EM_LOG_CONSOLE, "remotefs: RMDIR from %d: path=%s", msg->pid, msg->_u.rmdir_msg.path);
+      emscripten_log(EM_LOG_CONSOLE, "lfs: RMDIR from %d: path=%s", msg->pid, msg->_u.rmdir_msg.path);
       
       struct lfs_dev * dev = NULL;
 

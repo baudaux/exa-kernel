@@ -68,6 +68,8 @@ int exafs_dir_read(struct exafs_ctx * ctx, uint32_t ino, struct __dirent * dir_e
       struct exafs_inode * child_inode = exafs_inode_find_by_id(ctx, e->ino);
 
       if (child_inode) {
+
+	dir_entry->d_ino = (ino_t)child_inode->ino;
 	
 	strcpy(dir_entry->d_name, e->path);
 

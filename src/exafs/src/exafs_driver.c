@@ -424,6 +424,8 @@ static ssize_t exafs_driver_getdents(struct exafs_dev * dev, int fd, char * buf,
       struct __dirent * dirent_ptr = (struct __dirent *)(buf+len);
 
       if ((len+sizeof(struct __dirent)+strlen(dir_entry->d_name)) < count) {  // there is space for this entry
+
+	dirent_ptr->d_ino = dir_entry->d_ino;
 	
 	strcpy(dirent_ptr->d_name, dir_entry->d_name);
 

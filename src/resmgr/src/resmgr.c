@@ -249,7 +249,7 @@ int main() {
 	vfs_add_dev(vnode, "tty", CHR_DEV, 1, 0);
       }
       else if (strcmp(msg->_u.dev_msg.dev_name, "ip") == 0) {
-
+	
 	ip_major = msg->_u.dev_msg.major;
       }
       else if (strcmp(msg->_u.dev_msg.dev_name, "pipe") == 0) {
@@ -676,6 +676,8 @@ int main() {
 	      msg->_errno = EBADF;
 	    }
 
+	    emscripten_log(EM_LOG_CONSOLE, "CLOSE vfs -> errno=%d", msg->_errno);
+
 	    sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
 	  }
 	}
@@ -710,31 +712,9 @@ int main() {
       
       if (job=is_pending_job(jobs, msg->pid)) {
 
-	if (close_opened_fd(job, sock, buf) > 0)
-	    continue;
+	emscripten_log(EM_LOG_CONSOLE, "Response from CLOSE from %d: pending job %d", msg->pid, job);
 
-	if (job == EXEC_JOB) {
-	  
-	  continue_pending_job(jobs, msg->pid, sock);
-	}
-	else if (job == EXIT_JOB) {
-
-	  char * buf2;
-	  int buf2_size;
-	  struct sockaddr_un * addr2;
-
-	  unsigned long job = get_pending_job(jobs, msg->pid, &buf2, &buf2_size, &addr2);
-
-	  finish_exit(sock, (struct message *)&buf2[0]);
-	  
-	  del_pending_job(jobs, job, msg->pid);
-	  
-	  if (nb_processes_to_kill > 0) {
-	    ++process_index;
-	    process_to_kill(sock, itimers);
-	  }
-	}
-	else if (job == DUP_JOB) {
+	if (job == DUP_JOB) {
 
 	  char * buf2;
 	  int buf2_size;
@@ -745,14 +725,38 @@ int main() {
 	  struct message * msg2 = (struct message *)&buf2[0];
 
 	  msg2->_u.dup_msg.new_fd = process_dup(msg->pid, msg2->_u.dup_msg.fd, msg2->_u.dup_msg.new_fd);
-
+	  
 	  // Add /proc/<pid>/fd/<fd> entry
 	  process_add_proc_fd_entry(msg->pid, msg2->_u.dup_msg.new_fd, "dup");
 	  
-	  msg2->msg_id |= 0x80;
-	  msg2->_errno = 0;
-
 	  continue_pending_job(jobs, msg->pid, sock);
+	}
+	else {
+
+	  if (close_opened_fd(job, sock, buf) > 0)
+	    continue;
+
+	  if (job == EXEC_JOB) {
+	  
+	    continue_pending_job(jobs, msg->pid, sock);
+	  }
+	  else if (job == EXIT_JOB) {
+
+	    char * buf2;
+	    int buf2_size;
+	    struct sockaddr_un * addr2;
+
+	    unsigned long job = get_pending_job(jobs, msg->pid, &buf2, &buf2_size, &addr2);
+
+	    finish_exit(sock, (struct message *)&buf2[0]);
+	  
+	    del_pending_job(jobs, job, msg->pid);
+	  
+	    if (nb_processes_to_kill > 0) {
+	      ++process_index;
+	      process_to_kill(sock, itimers);
+	    }
+	  }
 	}
       }
       else {
@@ -933,6 +937,8 @@ int main() {
       else {
 
 	if (msg->_u.fcntl_msg.cmd == F_GETFL) {
+	  
+	  emscripten_log(EM_LOG_CONSOLE, "FCNTL from %d: F_GETFL %d", msg->pid, msg->_u.fcntl_msg.fd);
 
 	  msg->_u.fcntl_msg.ret = process_get_fs_flags(msg->pid, msg->_u.fcntl_msg.fd);
 	}
@@ -941,10 +947,14 @@ int main() {
 	  int flags;
 
 	  memcpy(&flags, msg->_u.fcntl_msg.buf, sizeof(int));
+
+	  emscripten_log(EM_LOG_CONSOLE, "FCNTL from %d: F_SETFD %d flags %d", msg->pid, msg->_u.fcntl_msg.fd, flags);
 	
 	  msg->_errno = process_set_fd_flags(msg->pid, msg->_u.fcntl_msg.fd, flags);
 	}
 	else if (msg->_u.fcntl_msg.cmd == F_GETFD) {
+
+	  emscripten_log(EM_LOG_CONSOLE, "FCNTL from %d: F_GETFD %d", msg->pid, msg->_u.fcntl_msg.fd);
 
 	  msg->_u.fcntl_msg.ret = process_get_fd_flags(msg->pid, msg->_u.fcntl_msg.fd);
 	}
@@ -953,6 +963,8 @@ int main() {
 	  int fd_min;
 
 	  memcpy(&fd_min, msg->_u.fcntl_msg.buf, sizeof(int));
+
+	  emscripten_log(EM_LOG_CONSOLE, "FCNTL from %d: F_DUPFD %d fd min %d", msg->pid, msg->_u.fcntl_msg.fd, fd_min);
 
 	  msg->_u.fcntl_msg.ret = process_dup_min(msg->pid, msg->_u.fcntl_msg.fd, fd_min);
 
@@ -965,6 +977,8 @@ int main() {
 
 	  memcpy(&fd_min, msg->_u.fcntl_msg.buf, sizeof(int));
 
+	  emscripten_log(EM_LOG_CONSOLE, "FCNTL from %d: F_DUPFD_CLOEXEC %d fd min %d", msg->pid, msg->_u.fcntl_msg.fd, fd_min);
+	  
 	  msg->_u.fcntl_msg.ret = process_dup_min(msg->pid, msg->_u.fcntl_msg.fd, fd_min);
 
 	  // Add /proc/<pid>/fd/<fd> entry
@@ -973,10 +987,6 @@ int main() {
 	  int flags = process_get_fd_flags(msg->pid, msg->_u.fcntl_msg.ret);
 
 	  process_set_fd_flags(msg->pid, msg->_u.fcntl_msg.ret, flags|FD_CLOEXEC);
-	}
-	else if (msg->_u.fcntl_msg.cmd == F_GETFL) {
-
-	  msg->_u.fcntl_msg.ret = process_get_fs_flags(msg->pid, msg->_u.fcntl_msg.fd);
 	}
 
 	if (msg->_u.fcntl_msg.ret < 0) {
@@ -1068,7 +1078,7 @@ int main() {
 	  unsigned char type;
 	  unsigned short major;
 	  int remote_fd;
-
+	  
 	  if (process_opened_fd(msg->pid, &type, &major, &remote_fd, FD_CLOEXEC) >= 0) {
 	    emscripten_log(EM_LOG_CONSOLE, "EXECVE from %d: there are O_CLOEXEC opened fd", msg->pid);
 	    
@@ -1082,12 +1092,37 @@ int main() {
 	}
       }
       else { // first time before creating new iframe
+
+	if (msg->_u.execve_msg.args_size >= 0x7f000000) { // 64KB message has been sent
+
+	  int buf2_size = 64*1024;
+
+	  char * buf2 = malloc(buf2_size);
+
+	  memmove(buf2, buf, bytes_rec);
+
+	  int rem_bytes_rec = recvfrom(sock, buf2+bytes_rec, buf2_size-bytes_rec, 0, (struct sockaddr *) &remote_addr, &len);
+
+	  emscripten_log(EM_LOG_CONSOLE, "EXECVE from %d: read 64 KB buffer (remaining %d bytes)", msg->pid, rem_bytes_rec);
+
+	  struct message * msg2 = (struct message *)&buf2[0];
+
+	  process_reset_sigactions(msg2->pid);
+
+	  msg2->_u.execve_msg.args_size &= 0x00ffffff;
+
+	  msg2->msg_id |= 0x80;
+
+	  add_pending_job(jobs, EXEC_JOB, msg2->pid, msg2, bytes_rec+rem_bytes_rec, &remote_addr);
+	}
+	else {
 	
-	process_reset_sigactions(msg->pid);
+	  process_reset_sigactions(msg->pid);
 
-        msg->msg_id |= 0x80;
+	  msg->msg_id |= 0x80;
 
-	add_pending_job(jobs, EXEC_JOB, msg->pid, msg, bytes_rec, &remote_addr);
+	  add_pending_job(jobs, EXEC_JOB, msg->pid, msg, bytes_rec, &remote_addr);
+	}
       }
     }
     else if (msg->msg_id == DUP) {
@@ -1140,8 +1175,10 @@ int main() {
 	      }
 	      else { // Send close  msg to driver
 
+		msg->msg_id |= 0x80;
+		
 		add_pending_job(jobs, DUP_JOB, msg->pid, msg, bytes_rec, &remote_addr);
-
+		
 		msg->msg_id = CLOSE;
 	
 		msg->_u.close_msg.fd = remote_fd;
@@ -1597,12 +1634,14 @@ int main() {
     }
     else if (msg->msg_id == GETDENTS) {
 
-      emscripten_log(EM_LOG_CONSOLE, "GETDENTS from %d: count=%d", msg->pid, msg->_u.getdents_msg.len);
+      emscripten_log(EM_LOG_CONSOLE, "GETDENTS from %d: len=%d", msg->pid, msg->_u.getdents_msg.len);
 
       ssize_t count = (msg->_u.getdents_msg.len < 1024)?msg->_u.getdents_msg.len:1024;
       
       count = vfs_getdents(msg->_u.getdents_msg.fd, msg->_u.getdents_msg.buf, count);
 
+      emscripten_log(EM_LOG_CONSOLE, "GETDENTS -> count=%d", count);
+      
       msg->msg_id |= 0x80;
 
       if (count >= 0) {
