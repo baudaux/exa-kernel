@@ -92,7 +92,8 @@ enum message_id {
   CLONEFD,
   NEW_EXT_TTY,
   NEW_PROCESS = 70,
-  SHUTDOWN
+  SHUTDOWN,
+  HTTP_REQUEST
 };
 
 enum dev_type {
@@ -529,6 +530,12 @@ struct new_process_message {
   char args[128];
 };
 
+struct http_request_message {
+  int id;
+  int len;
+  char buf[];
+};
+
 struct message {
 
   unsigned char msg_id; /* enum message_id on 7 bits, for answer the most significant bit is set to 1 */
@@ -595,6 +602,7 @@ struct message {
     struct fstatat_message fstatat_msg;
     struct clonefd_message clonefd_msg;
     struct new_process_message new_process_msg;
+    struct http_request_message http_request_msg;
 
   } _u;
 };

@@ -353,16 +353,20 @@ static int localfs_stat(struct lfs_dev * dev, const char * pathname, struct stat
   
   struct lfs_info info;
 
+  if (!stat) {
+    
+    return EINVAL;
+  }
+
   int res = lfs_stat(&(dev->lfs), pathname, &info);
 
   if (res == LFS_ERR_OK) {
 
     emscripten_log(EM_LOG_CONSOLE,"localfs_stat -> %d %d %s", info.type, info.size, info.name);
-  }
-
-  if ((res == LFS_ERR_OK) && stat) {
 
     stat->st_dev = makedev(major, 1);
+
+    stat->st_nlink = 1;
     
     if (info.type == LFS_TYPE_REG) {
       stat->st_mode = S_IFREG;
@@ -373,6 +377,7 @@ static int localfs_stat(struct lfs_dev * dev, const char * pathname, struct stat
       stat->st_mode = S_IFDIR;
       stat->st_size = 0;
       stat->st_mode |= S_IRWXU | S_IRWXG | S_IRWXO;
+      stat->st_nlink = 2;
     }
     else {
       stat->st_mode = S_IFREG;
@@ -387,7 +392,18 @@ static int localfs_stat(struct lfs_dev * dev, const char * pathname, struct stat
 
     stat->st_ino = i;
   }
-
+  
+  emscripten_log(EM_LOG_CONSOLE,"st_dev=%d", stat->st_dev);
+  emscripten_log(EM_LOG_CONSOLE,"st_ino=%ld", stat->st_ino);
+  emscripten_log(EM_LOG_CONSOLE,"st_mode=%d", stat->st_mode);
+  emscripten_log(EM_LOG_CONSOLE,"st_nlink=%d", stat->st_nlink);
+  emscripten_log(EM_LOG_CONSOLE,"st_uid=%d", stat->st_uid);
+  emscripten_log(EM_LOG_CONSOLE,"st_gid=%d", stat->st_gid);
+  emscripten_log(EM_LOG_CONSOLE,"st_rdev=%d", stat->st_rdev);
+  emscripten_log(EM_LOG_CONSOLE,"st_size=%d", stat->st_size);
+  emscripten_log(EM_LOG_CONSOLE,"st_blksize=%d", stat->st_blksize);
+  emscripten_log(EM_LOG_CONSOLE,"st_blocks=%d", stat->st_blocks);
+  
   emscripten_log(EM_LOG_CONSOLE,"<-- localfs_stat: %d (mode=%d)", -res, stat->st_mode);
   
   return localfs_errno(res);
@@ -496,9 +512,9 @@ static ssize_t localfs_getdents(struct lfs_dev * dev, int fd, char * buf, ssize_
 
   struct lfs_info info;
 
-  while (res > 0) {
+  lfs_soff_t prev_off = lfs_dir_tell(&(dev->lfs), fds[i].lfs_handle);
 
-    lfs_soff_t prev_off = lfs_dir_tell(&(dev->lfs), fds[i].lfs_handle);
+  while (res > 0) {
     
     res = lfs_dir_read(&(dev->lfs), fds[i].lfs_handle, &info);
 
@@ -523,7 +539,9 @@ static ssize_t localfs_getdents(struct lfs_dev * dev, int fd, char * buf, ssize_
 	
 	len += dirent_ptr->d_reclen;
 	
-	dirent_ptr->d_off = len;	  
+	dirent_ptr->d_off = lfs_dir_tell(&(dev->lfs), fds[i].lfs_handle);
+	
+	prev_off = dirent_ptr->d_off;
       }
       else {
 
@@ -545,7 +563,27 @@ static int localfs_seek(struct lfs_dev * dev, int fd, int offset, int whence) {
   if (i < 0)
     return EBADF;
 
-  return lfs_file_seek(&(dev->lfs), fds[i].lfs_handle, offset, whence);
+  if (!(fds[i].type & S_IFDIR)) {
+    return lfs_file_seek(&(dev->lfs), fds[i].lfs_handle, offset, whence);
+  }
+  else {
+    
+    emscripten_log(EM_LOG_CONSOLE,"--> localfs_seek for directory");
+    
+    if ( (offset == 0) && (whence == 1) ) {
+      return lfs_dir_tell(&(dev->lfs), fds[i].lfs_handle);
+    }
+    else {
+
+      lfs_soff_t origin = 0;
+
+      if (whence == 1) {
+	origin = lfs_dir_tell(&(dev->lfs), fds[i].lfs_handle);
+      }
+    
+      return lfs_dir_seek(&(dev->lfs), fds[i].lfs_handle, origin+offset);
+    }
+  }
 }
 
 static int localfs_faccess(struct lfs_dev * dev, const char * pathname, int amode, int flags) {
@@ -1381,6 +1419,8 @@ int main() {
     }
     else if (msg->msg_id == SEEK) {
 
+      emscripten_log(EM_LOG_CONSOLE, "lfs: SEEK from %d: offset=%d whence=%d", msg->pid, msg->_u.seek_msg.offset, msg->_u.seek_msg.whence);
+      
       struct lfs_dev * dev = NULL;
       
       int i = find_fd_entry(msg->_u.seek_msg.fd);
@@ -1393,12 +1433,13 @@ int main() {
       if (dev) {
 
 	msg->_u.seek_msg.offset = dev->ops->seek(dev, msg->_u.seek_msg.fd, msg->_u.seek_msg.offset, msg->_u.seek_msg.whence);
+
+	emscripten_log(EM_LOG_CONSOLE, "lfs: SEEK --> offset=%d", msg->_u.seek_msg.offset);
 	
 	if (msg->_u.seek_msg.offset < 0)
 	  msg->_errno = localfs_errno(msg->_u.seek_msg.offset);
 	else
 	  msg->_errno = 0;
-
       }
       else {
 

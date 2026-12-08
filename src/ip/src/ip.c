@@ -362,8 +362,6 @@ EM_JS(int, do_connect_websocket, (const char * host), {
     Module.websocket.onopen = function(e) {
       
       console.log("[open] Connection established");
-      
-      Module.websocket.send("Hello, exaequos !");
     };
 
     Module.websocket.onerror = function(e) {
@@ -378,7 +376,7 @@ EM_JS(int, do_connect_websocket, (const char * host), {
       //console.log("[message] Data received from server: "+buf.length+" bytes");
 
       let msg = {
-		    
+	
         from: "websocket",
 	buf: buf,
 	len: buf.length
@@ -389,7 +387,7 @@ EM_JS(int, do_connect_websocket, (const char * host), {
       sock.recv_queue.push(msg);
       
       if (sock.notif_select) {
-
+	
 	sock.notif_select(sock.select_fd, sock.select_rw);
       }
       else if (sock.notif) {
@@ -412,6 +410,8 @@ EM_JS(int, do_connect_websocket, (const char * host), {
 
 EM_JS(int, do_send_websocket, (char * buf, int len), {
 
+    //console.log("ip: Sending "+Module.HEAPU8[buf]);
+    
     Module.websocket.send(Module.HEAPU8.slice(buf, buf+len));
   });
 
@@ -517,7 +517,7 @@ int main(int argc, char * argv[]) {
       
       emscripten_log(EM_LOG_CONSOLE, "ip: SOCKET %d %d %d %d", msg->pid, msg->_u.socket_msg.domain, msg->_u.socket_msg.type, msg->_u.socket_msg.protocol);
 
-      do_send_websocket(msg, 12+16); //header + first part of seocket message
+      do_send_websocket(msg, 12+16); //header + first part of socket message
     }
     else if (msg->msg_id == (SOCKET|0x80)) {
       
@@ -569,13 +569,13 @@ int main(int argc, char * argv[]) {
       
       struct message * msg2 = msg;
 
-      if (msg->_u.sendto_msg.len > (bytes_rec - 68)) {
+      if (msg->_u.sendto_msg.len > (bytes_rec - 68)) {   // 12 + 56
 
 	msg2 = (struct message *)malloc(68+msg->_u.sendto_msg.len);
 
 	memmove(msg2, msg, bytes_rec);
 
-	int bytes_rec2 = recvfrom(sock, msg2->_u.sendto_msg.message+bytes_rec, msg->_u.sendto_msg.len - (bytes_rec - 68), 0, (struct sockaddr *) &remote_addr, &len);
+	int bytes_rec2 = recvfrom(sock, ((char *)msg2)+bytes_rec, msg->_u.sendto_msg.len - (bytes_rec - 68), 0, (struct sockaddr *) &remote_addr, &len);
       }
 
       do_send_websocket(msg2, bytes_rec);
@@ -599,7 +599,7 @@ int main(int argc, char * argv[]) {
 
       struct readsocket_message * msg2 = &msg->_u.readsocket_msg;
 
-      if (msg->_u.readsocket_msg.len > (bytes_rec - 64)) {
+      if (msg->_u.readsocket_msg.len > (bytes_rec - 64)) {   // 12 + 52
 
 	msg2 = (struct readsocket_message *)malloc(52+msg->_u.readsocket_msg.len);
 
@@ -818,11 +818,11 @@ int main(int argc, char * argv[]) {
 
 	memmove(msg2, msg, bytes_rec);
 
-	int bytes_rec2 = recvfrom(sock, msg2->_u.io_msg.buf+bytes_rec, msg->_u.io_msg.len - (bytes_rec - 20), 0, (struct sockaddr *) &remote_addr, &len);
+	int bytes_rec2 = recvfrom(sock, ((char *)msg2)+bytes_rec, msg->_u.io_msg.len - (bytes_rec - 20), 0, (struct sockaddr *) &remote_addr, &len);
       }
       
-      do_send_websocket(msg, bytes_rec);
-
+      do_send_websocket(msg2, 20+msg->_u.io_msg.len);
+      
       if (msg2 != msg)
 	free(msg2);
     }
@@ -992,6 +992,54 @@ int main(int argc, char * argv[]) {
       sprintf(s_addr.sun_path, "channel.process.%d", msg->pid);
 
       sendto(sock, buf, 256, 0, (struct sockaddr *) &s_addr, sizeof(s_addr));
+    }
+    else if (msg->msg_id == HTTP_REQUEST) {
+      
+      emscripten_log(EM_LOG_CONSOLE, "ip: HTTP_REQUEST %d", msg->pid);
+
+      struct message * msg2 = msg;
+
+      if (msg->_u.http_request_msg.len > (bytes_rec - 20)) {
+	
+	msg2 = (struct message *)malloc(20+msg->_u.http_request_msg.len);
+	
+	memmove(msg2, msg, bytes_rec);
+
+	int bytes_rec2 = recvfrom(sock, ((char *)msg2)+bytes_rec, msg->_u.http_request_msg.len - (bytes_rec - 20), 0, (struct sockaddr *) &remote_addr, &len);
+      }
+      
+      do_send_websocket(msg2, 20+msg->_u.http_request_msg.len);
+      
+      if (msg2 != msg) {
+	free(msg2);
+      }
+    }
+    else if (msg->msg_id == (HTTP_REQUEST|0x80)) {
+      
+      emscripten_log(EM_LOG_CONSOLE, "ip: Return of HTTP_REQUEST %d", msg->pid);
+
+      struct message * msg2 = msg;
+
+      int buf_size = bytes_rec;
+      
+      if (msg->_u.http_request_msg.len > (bytes_rec - 20)) {
+	
+	msg2 = (struct message *)malloc(20+msg->_u.http_request_msg.len);
+	
+	memmove(msg2, msg, bytes_rec);
+
+	int bytes_rec2 = recvfrom(sock, ((char *)msg2)+bytes_rec, msg->_u.http_request_msg.len - (bytes_rec - 20), 0, (struct sockaddr *) &remote_addr, &len);
+
+	buf_size = 20+msg->_u.http_request_msg.len;
+      }
+
+      struct sockaddr_un s_addr;
+	
+      memset(&s_addr, 0, sizeof(s_addr));
+      s_addr.sun_family = AF_UNIX;
+      sprintf(s_addr.sun_path, "channel.process.%d", msg->pid);
+      
+      sendto(sock, msg2, buf_size, 0, (struct sockaddr *) &s_addr, sizeof(s_addr));
     }
   }
   

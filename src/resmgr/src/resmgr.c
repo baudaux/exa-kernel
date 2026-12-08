@@ -227,12 +227,12 @@ int main() {
     }
     
     bytes_rec = recvfrom(sock, buf, 1256, 0, (struct sockaddr *) &remote_addr, &len);
-
+    
     emscripten_log(EM_LOG_CONSOLE, "resmgr: msg %d received from %s (%d)", msg->msg_id, remote_addr.sun_path,bytes_rec);
-
+    
     if (bytes_rec == 0)
       continue;
-
+    
     if (msg->msg_id == REGISTER_DRIVER) {
       
       emscripten_log(EM_LOG_CONSOLE, "REGISTER_DRIVER %s (%d)", msg->_u.dev_msg.dev_name, msg->_u.dev_msg.dev_type);
@@ -1699,7 +1699,9 @@ int main() {
       }
       else {
 
-	msg->_errno = EBADF;
+	msg->_errno = -msg->_u.seek_msg.offset;
+	
+	msg->_u.seek_msg.offset = 0;
       }
       
       sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
@@ -2183,6 +2185,9 @@ int main() {
       else {
 
 	emscripten_log(EM_LOG_CONSOLE, "RENAMEAT OTHER THAN AT_FDCWD IS NOT IMPLEMENTED !!");
+
+	free(buf2);
+	
 	continue;
       }
       

@@ -844,7 +844,7 @@ ssize_t vfs_getdents(int fd, void * buf, size_t len) {
   struct vnode * vnode = fds[i].vnode;
   
   struct vnode * child = vnode->_u.link.vnode;
-
+  
   struct __dirent {
     ino_t d_ino;
     off_t d_off;
@@ -854,9 +854,7 @@ ssize_t vfs_getdents(int fd, void * buf, size_t len) {
   };
 
   
-  int off;
-  
-  for (off = 0; off < fds[i].offset; ++off) {
+  for (int off = 0; off < fds[i].offset; ++off) {
     
     child = child->next;
   }
@@ -864,9 +862,11 @@ ssize_t vfs_getdents(int fd, void * buf, size_t len) {
   ssize_t count;
   struct __dirent * ptr;
 
-  for (count = 0; count < len; ++fds[i].offset) {
+  for (count = 0; count < len; ) {
 
     if (child && ((count+sizeof(struct __dirent)+strlen(child->name)) < len) ) {
+      
+      ++fds[i].offset;
 
       ptr = (struct __dirent *)(((char *)buf)+count);
 
@@ -914,7 +914,7 @@ ssize_t vfs_getdents(int fd, void * buf, size_t len) {
 
       count += ptr->d_reclen;
 
-      ptr->d_off = count;
+      ptr->d_off = fds[i].offset;
     }
     else {
 
@@ -977,6 +977,8 @@ int vfs_stat(const char * pathname, struct stat * buf, struct vnode ** p_vnode, 
 
 	buf->st_mode |= S_IFDIR;
 	buf->st_mode |= S_IRWXU | S_IRWXG | S_IRWXO;
+	
+	buf->st_nlink = 2;
 	break;
 	
       case VFILE:
@@ -1040,6 +1042,8 @@ int vfs_lstat(const char * pathname, struct stat * buf, struct vnode ** p_vnode,
 
 	buf->st_mode |= S_IFDIR;
 	buf->st_mode |= S_IRWXU | S_IRWXG | S_IRWXO;
+
+	buf->st_nlink = 2;
 	break;
 	
       case VFILE:
@@ -1089,6 +1093,8 @@ int vfs_fstat(int fd, struct stat * buf) {
 
       buf->st_mode |= S_IFDIR;
       buf->st_mode |= S_IRWXU | S_IRWXG | S_IRWXO;
+      
+      buf->st_nlink = 2;
       break;
 
     case VFILE:
@@ -1119,12 +1125,12 @@ int vfs_seek(int fd, int offset, int whence) {
   int i = get_fd_entry(fd);
 
   if (i < 0)
-    return -ENOENT;
+    return -EBADF;
   
   struct vnode * vnode = fds[i].vnode;
 
-  if (vnode && (vnode->type == VFILE)) {
-
+  if (vnode) {
+    
     switch(whence) {
 
     case SEEK_SET:
@@ -1141,7 +1147,12 @@ int vfs_seek(int fd, int offset, int whence) {
 
     case SEEK_END:
 
-      fds[i].offset = vnode->_u.file.file_size + offset;
+      if (vnode->type == VFILE) {
+	fds[i].offset = vnode->_u.file.file_size + offset;
+      }
+      else {
+	fds[i].offset = 0;
+      }
       
       break;
 
@@ -1152,10 +1163,15 @@ int vfs_seek(int fd, int offset, int whence) {
 
     emscripten_log(EM_LOG_CONSOLE, "vfs_seek: offset=%d", fds[i].offset);
 
+    if (fds[i].offset < 0) {
+
+      return -EINVAL;
+    }
+
     return fds[i].offset;
   }
   
-  return -1;
+  return -EBADF;
 }
 
 int vfs_ftruncate(int fd, int length) {
