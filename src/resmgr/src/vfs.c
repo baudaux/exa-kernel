@@ -1214,6 +1214,40 @@ int vfs_ftruncate(int fd, int length) {
   return 0;
 }
 
+int vfs_truncate(const char * path, int length) {
+
+  struct vnode * vnode = vfs_find_node(path, NULL);
+
+  if (vnode) {
+
+    if (vnode->type != VFILE)
+      return EISDIR;
+
+    if (length > vnode->_u.file.file_size) {
+
+      if (length > vnode->_u.file.buffer_size) {
+
+	unsigned char * buf = (unsigned char *)malloc(length);
+
+	if (vnode->_u.file.buffer_size > 0)
+	  memcpy(buf, vnode->_u.file.buffer, vnode->_u.file.buffer_size);
+
+	if (vnode->_u.file.buffer)
+	  free(vnode->_u.file.buffer);
+
+	vnode->_u.file.buffer = buf;
+	vnode->_u.file.buffer_size = length;
+      }
+
+      memset(vnode->_u.file.buffer+vnode->_u.file.file_size, 0, vnode->_u.file.buffer_size-vnode->_u.file.file_size);
+    }
+    
+    vnode->_u.file.file_size = length;
+  }
+
+  return ENOENT;
+}
+
 int vfs_unlink(struct vnode * vnode) {
 
   if (!vnode)

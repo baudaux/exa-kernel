@@ -1124,7 +1124,8 @@ int main() {
 
       if (msg->_u.dev_msg.minor == 0) { // exafs_ctl is registered
 
-	register_home();
+	// DO  NOT USE HOME FOR TESTING
+	//register_home();
       }
       else if (msg->_u.dev_msg.minor > 0)
 	{

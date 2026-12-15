@@ -1474,7 +1474,7 @@ int main() {
 
 	  if ( (vnode->type == VMOUNT) && trail)
 	    strcat(node_path, trail);
-
+	  
 	  strcpy(msg->_u.stat_msg.pathname_or_buf, node_path);
 	  
 	  emscripten_log(EM_LOG_CONSOLE, "LSTAT: VMOUNT %s", msg->_u.stat_msg.pathname_or_buf);
@@ -2137,7 +2137,6 @@ int main() {
 	msg->msg_id |= 0x80;
 
 	sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
-	
       }
     }
     else if (msg->msg_id == (UNLINKAT|0x80)) {
@@ -2341,7 +2340,92 @@ int main() {
 
       emscripten_log(EM_LOG_CONSOLE, "resmgr: TRUNCATE from %d: path=%s length=%d", msg->pid, msg->_u.truncate_msg.buf, msg->_u.truncate_msg.length);
 
-      //TODO
+      char * path;
+      char new_path[1024];
+
+      if (msg->_u.truncate_msg.buf[0] == '/') {
+
+	path = msg->_u.truncate_msg.buf;
+      }
+      else {
+
+	char * cwd = process_getcwd(msg->pid);
+
+	if (cwd[strlen(cwd)-1] == '/')
+	  sprintf(new_path, "%s%s", cwd, msg->_u.truncate_msg.buf);
+	else
+	  sprintf(new_path, "%s/%s", cwd, msg->_u.truncate_msg.buf);
+
+	path = &new_path[0];
+      }
+
+      struct stat stat_buf;
+      struct vnode * vnode;
+      char * trail = NULL;
+
+      int res = vfs_stat((const char *)path, &stat_buf, &vnode, &trail);
+      
+      if (res == 0) {
+
+	if (vnode == NULL) {
+
+	  emscripten_log(EM_LOG_CONSOLE, "TRUNCATE from %d: %s found", msg->pid, path);
+
+	  msg->_errno = vfs_truncate((const char *)path, msg->_u.truncate_msg.length);
+	  
+	  msg->msg_id |= 0x80;
+	  
+	  sendto(sock, buf, 1256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
+	}
+	else {
+	  
+	  struct sockaddr_un driver_addr;
+
+	  char node_path[1024];
+	
+	  vfs_get_path(vnode, node_path);
+	  
+	  if ( (vnode->type == VMOUNT) && trail )
+	    strcat(node_path, trail);
+
+	  msg->_u.truncate_msg.len = strlen(node_path)+1;
+	  strcpy(msg->_u.truncate_msg.buf, node_path);
+
+	  unsigned short * min = msg->_u.truncate_msg.buf + ((msg->_u.truncate_msg.len +3) & 0xfffffffc); // minor is put after buf, aligned on 4 bytes
+	  *min = vnode->_u.dev.minor;
+	  
+	  emscripten_log(EM_LOG_CONSOLE, "TRUNCATE: VMOUNT %s %s %s %d", node_path, trail, msg->_u.truncate_msg.buf, *min);
+	  
+	  driver_addr.sun_family = AF_UNIX;
+	  strcpy(driver_addr.sun_path, device_get_driver(vnode->_u.dev.type, vnode->_u.dev.major)->peer);
+	  
+	  msg->_u.stat_msg.type = vnode->_u.dev.type;
+	  msg->_u.stat_msg.major = vnode->_u.dev.major;
+	  msg->_u.stat_msg.minor = vnode->_u.dev.minor;
+	  
+	  sendto(sock, buf, 1256, 0, (struct sockaddr *) &driver_addr, sizeof(driver_addr));
+	}
+      }
+      else {
+
+	msg->msg_id |= 0x80;
+	msg->_errno = ENOENT;
+
+	sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
+	
+      }
+    }
+    else if (msg->msg_id == (TRUNCATE|0x80)) {
+      
+      emscripten_log(EM_LOG_CONSOLE, "Return of TRUNCATE: pid=%d errno=%d", msg->pid, msg->_errno);
+
+      // Forward response to process
+      
+      struct sockaddr_un addr;
+      
+      process_get_peer_addr(msg->pid, &addr);
+
+      sendto(sock, buf, 256, 0, (struct sockaddr *)&addr, sizeof(struct sockaddr_un));
     }
     else if (msg->msg_id == MKDIRAT) {
       

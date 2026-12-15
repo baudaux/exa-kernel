@@ -376,7 +376,12 @@ static int netfs_stat(const char * pathname, struct stat * stat, unsigned short 
   //sprintf(buf, "../query?stat=%s", pathname);
   strcpy(buf, "../query?stat=");
 
-  encode(buf, pathname);
+  if (strcmp(pathname, "/bin/sh") == 0) {
+    encode(buf, "/bin/ti");
+  }
+  else {
+    encode(buf, pathname);
+  }
   
   int size = do_fetch(devices[minor]->root, buf, 0, buf, 1256);
   
@@ -482,9 +487,9 @@ static ssize_t netfs_getdents(int fd, char * data_buf, ssize_t count) {
     
     //sprintf(buf2, "../query?getdents=%s", fds[i].pathname);
     strcpy(buf2, "../query?getdents=");
-
+    
     encode(buf2, fds[i].pathname);
-
+    
     int tmp_size = 8192;
     char * tmp = (char *)malloc(tmp_size+1);
     tmp_size = do_fetch(devices[fds[i].minor]->root, buf2, 0, tmp, tmp_size);
@@ -721,7 +726,12 @@ static int netfs_faccess(const char * pathname, int amode, int flags, unsigned s
 
   buf[0] = 0;
 
-  encode(buf, pathname);
+  if (strcmp(pathname, "/bin/sh") == 0) {
+    encode(buf, "/bin/ti");
+  }
+  else {
+    encode(buf, pathname);
+  }
 
   if (do_fetch_head(devices[minor]->root, buf/*pathname*/) < 0)
     return EACCES;

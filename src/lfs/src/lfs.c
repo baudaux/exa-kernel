@@ -71,6 +71,7 @@ struct device_ops {
   int (*unlink)(struct lfs_dev * dev, const char * path, int flags);
   int (*rename)(struct lfs_dev * dev, const char * oldpath, const char * newpath);
   int (*ftruncate)(struct lfs_dev * dev, int fd, int length);
+  int (*truncate)(struct lfs_dev * dev, char * pathname, int length);
   int (*mkdir)(struct lfs_dev * dev, const char * path, int mode);
 };
 
@@ -83,7 +84,7 @@ struct lfs_dev {
 };
 
 struct fd_entry {
-
+  
   int fd;
   pid_t pid;
   unsigned short minor;
@@ -608,6 +609,22 @@ static int localfs_ftruncate(struct lfs_dev * dev, int fd, int length) {
   return localfs_errno(lfs_file_truncate(&(dev->lfs), fds[i].lfs_handle, length));
 }
 
+static int localfs_truncate(struct lfs_dev * dev, char * pathname, int length) {
+  
+  lfs_file_t lfs_handle;
+
+  int res = lfs_file_open(&(dev->lfs), &lfs_handle, pathname, LFS_O_WRONLY);
+
+  if (res == 0) {
+    
+    res = lfs_file_truncate(&(dev->lfs), &lfs_handle, length);
+    
+    lfs_file_close(&(dev->lfs), &lfs_handle);
+  }
+  
+  return localfs_errno(res);
+}
+
 static int localfs_mkdir(struct lfs_dev * dev, const char * path, int mode) {
 
   return localfs_errno(lfs_mkdir(&(dev->lfs), path));
@@ -632,6 +649,7 @@ static struct device_ops localfs_ops = {
   .unlink = localfs_unlink,
   .rename = localfs_rename,
   .ftruncate = localfs_ftruncate,
+  .truncate = localfs_truncate,
   .mkdir = localfs_mkdir,
 };
 
@@ -954,6 +972,7 @@ static struct device_ops remotefs_ctl_ops = {
   .unlink = NULL,
   .rename = NULL,
   .ftruncate = NULL,
+  .truncate = NULL,
   .mkdir = NULL,
 };
 
@@ -1578,6 +1597,27 @@ int main() {
       
       sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
     
+    }
+    else if (msg->msg_id == TRUNCATE) {
+
+      unsigned short * min = msg->_u.truncate_msg.buf + ((msg->_u.truncate_msg.len + 3) & 0xfffffffc); // minor is put at the and of buf by resmgr, aligned on 4 bytes
+      
+      emscripten_log(EM_LOG_CONSOLE, "lfs: TRUNCATE from %d: fd=%s length=%d minor=%d", msg->pid, msg->_u.truncate_msg.buf, msg->_u.truncate_msg.length, *min);
+      
+      struct lfs_dev * dev = get_device(*min);
+      
+      if (dev) {
+      
+	msg->_errno = dev->ops->truncate(dev, msg->_u.truncate_msg.buf, msg->_u.truncate_msg.length);
+      }
+      else {
+
+	msg->_errno = EBADF;
+      }
+      
+      msg->msg_id |= 0x80;
+      
+      sendto(sock, buf, 256, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
     }
     else if (msg->msg_id == MKDIRAT) {
 
