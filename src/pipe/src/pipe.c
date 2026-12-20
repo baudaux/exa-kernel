@@ -355,14 +355,24 @@ int main() {
 	
 	if ((msg->_u.io_msg.fd % 2) == 0) {
 
-	  int len = read_circular_buffer(&fds[i].buf, msg->_u.io_msg.len, msg->_u.io_msg.buf);
+	  int reply_size = 12+sizeof(struct io_message)+msg->_u.io_msg.len;
+
+	  struct message * reply = (struct message *) malloc(reply_size);
+	  
+	  reply->msg_id = READ|0x80;
+	  reply->pid = msg->pid;
+	  reply->_u.io_msg.fd = msg->_u.io_msg.fd;
+	  reply->_u.io_msg.len = 0;
+	  reply->_errno = 0;
+	  
+	  int len = read_circular_buffer(&fds[i].buf, msg->_u.io_msg.len, reply->_u.io_msg.buf);
 
 	  emscripten_log(EM_LOG_CONSOLE, "pipe: READ -> len=%d", len);
 
 	  if (len > 0) {
-
-	    msg->_u.io_msg.len = len;
-	    msg->_errno = 0;
+	    
+	    reply->_u.io_msg.len = len;
+	    reply->_errno = 0;
 
 	    char * buf2;
 	    int buf2_size;
@@ -379,7 +389,7 @@ int main() {
 		struct message * msg2 = (struct message *)&buf2[0];
 		
 		emscripten_log(EM_LOG_CONSOLE, "pipe: WRITE -> pending write job  len=%d", msg2->_u.io_msg.len);
-
+		
 		int len2 = write_circular_buffer(&fds[i].buf, msg2->_u.io_msg.len, msg2->_u.io_msg.buf);
 
 		if (len2 ==  msg2->_u.io_msg.len) { // all pending write has been  be performed
@@ -421,27 +431,30 @@ int main() {
 		del_pending_job(jobs, job, msg2->pid);
 	      }
 	    }
-	    
 	  }
 	  else if (fds[i].write_fd == -1) { // write end has been closed
 
-	    msg->_u.io_msg.len = 0;
-	    msg->_errno = 0;
+	    reply->_u.io_msg.len = 0;
+	    reply->_errno = 0;
 	  }
 	  else if (fds[i].flags & O_NONBLOCK) {
 	    
-	    msg->_errno = EAGAIN;
+	    reply->_errno = EAGAIN;
 	  }
 	  else {
 
 	    emscripten_log(EM_LOG_CONSOLE, "pipe: READ from %d: add pending job addr=%s", msg->pid, remote_addr.sun_path);
-
-	    msg->msg_id |= 0x80;
 	    
-	    add_pending_job(jobs, IO_JOB | msg->_u.io_msg.fd, msg->pid, msg, bytes_rec, &remote_addr);
+	    add_pending_job(jobs, IO_JOB | msg->_u.io_msg.fd, msg->pid, reply, bytes_rec, &remote_addr);
 
 	    continue; // do not send read ack since write is pending
 	  }
+	  
+	  sendto(sock, (char *)reply, reply_size, 0, (struct sockaddr *) &remote_addr, sizeof(remote_addr));
+	  
+	  free(reply);
+	  
+	  continue;
 	}
 	else {
 	  msg->_errno = EBADFD;
@@ -484,7 +497,7 @@ int main() {
 	  int len = write_circular_buffer(&fds[i].buf, msg->_u.io_msg.len, buf1);
 
 	  emscripten_log(EM_LOG_CONSOLE,"pipe: WRITE %d bytes written (%d)", len, count_circular_buffer(&fds[i].buf));
-
+	  
 	  if (len > 0) {
 
 	    char * buf2;
@@ -536,7 +549,7 @@ int main() {
 		msg2->msg_id |= 0x80;
 
 		msg2->_errno = 0;
-		  
+		
 		sendto(sock, buf2, buf2_size, 0, (struct sockaddr *) addr2, sizeof(*addr2));
 		del_pending_job(jobs, job, msg2->pid);
 	      }

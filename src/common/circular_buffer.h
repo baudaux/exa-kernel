@@ -48,4 +48,6 @@ int dequeue_circular_buffer(struct circular_buffer * buf, char * c);
 int read_circular_buffer(struct circular_buffer * buf, int len, char * dest);
 int write_circular_buffer(struct circular_buffer * buf, int len, char * src);
 
+int dump_circular_buffer(struct circular_buffer * buf);
+
 #endif // _CIRCULAR_BUFFER_H

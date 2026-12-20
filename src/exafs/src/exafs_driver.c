@@ -1132,10 +1132,11 @@ int main() {
 
 	char mnt_path[256];
 
-	if (msg->_u.dev_msg.minor == 1) {
+	// TODO temporary for keeping lfs at home
+	/*if (msg->_u.dev_msg.minor == 1) {
 	  strcpy(mnt_path, "/home");
 	}
-	else {
+	else*/ {
 	  sprintf(mnt_path, "/mnt/%s", current_fs);
 
 	  mkdirat(AT_FDCWD, mnt_path, 0777);

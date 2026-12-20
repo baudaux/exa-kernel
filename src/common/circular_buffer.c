@@ -60,7 +60,7 @@ int count_circular_buffer(struct circular_buffer * buf) {
 }
 
 int get_circular_buffer_head(struct circular_buffer * buf, char ** ptr) {
-
+  
   if (count_circular_buffer(buf) > 0) {
 
     *ptr = (char *)&(buf->buf[buf->start]);
@@ -182,10 +182,32 @@ int read_circular_buffer(struct circular_buffer * buf, int len, char * dest) {
 
 int write_circular_buffer(struct circular_buffer * buf, int len, char * src) {
 
-  int i = 0;
-  
-  while ( (i < len) && enqueue_circular_buffer(buf, *src++))
-    ++i;
+  int free_size = buf->size - count_circular_buffer(buf) - 1;
 
-  return i;
+  if (free_size < len) {
+    len = free_size;
+  }
+
+  int end_size = buf->size - buf->end;
+
+  memcpy(&(buf->buf[buf->end]), src, end_size);
+
+  buf->end = (buf->end+end_size) % buf->size;
+
+  if (len > end_size) {
+    memcpy(&(buf->buf[buf->end]), src+end_size, len - end_size);
+  }
+  
+  buf->end = (buf->end+(len - end_size)) % buf->size;
+
+  return len;
+}
+
+int dump_circular_buffer(struct circular_buffer * buf) {
+
+  int size = count_circular_buffer(buf);
+
+  for (int i=0; i < size; ++i) {
+    emscripten_log(EM_LOG_CONSOLE, "%02x", buf->buf[(buf->start+i)%buf->size]);
+  }
 }
